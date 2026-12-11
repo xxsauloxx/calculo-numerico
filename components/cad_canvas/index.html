@@ -24,7 +24,7 @@
       --load: #E07A5F;
       --load-soft: rgba(224, 122, 95, 0.16);
       --point: #E07A5F;
-      --moment: #7DD3FC;
+      --moment: #F59E0B;
       --shear: #60A5FA;
       --shear-fill: rgba(96, 165, 250, 0.18);
       --bend: #34D399;
@@ -60,7 +60,7 @@
       --load: #C2593F;
       --load-soft: rgba(224, 122, 95, 0.16);
       --point: #C2593F;
-      --moment: #0550AE;
+      --moment: #D97706;
       --shear: #0969DA;
       --shear-fill: rgba(9, 105, 218, 0.15);
       --bend: #0F766E;
@@ -1169,7 +1169,7 @@
           <svg viewBox="0 0 20 20"><rect x="3" y="5" width="14" height="7" fill="rgba(224,122,95,0.22)" stroke="#E07A5F" stroke-width="1.4"/><line x1="6" y1="5" x2="6" y2="15" stroke="#E07A5F" stroke-width="1.4"/><line x1="10" y1="5" x2="10" y2="15" stroke="#E07A5F" stroke-width="1.4"/><line x1="14" y1="5" x2="14" y2="15" stroke="#E07A5F" stroke-width="1.4"/></svg>
         </button>
         <button class="vtool-btn" draggable="true" data-tool="momento" data-tip="Momento Concentrado kN·m (M)" type="button">
-          <svg viewBox="0 0 20 20"><path d="M14 6 A5.5 5.5 0 1 0 15 13" fill="none" stroke="#7DD3FC" stroke-width="1.8"/><polygon points="15.5,4.5 11.5,5.5 14.5,8.5" fill="#7DD3FC"/></svg>
+          <svg viewBox="0 0 20 20"><circle cx="9.5" cy="9.2" r="1.4" fill="var(--moment)"/><path d="M12.1 4.7 A5.2 5.2 0 1 0 12.1 13.7" fill="none" stroke="var(--moment)" stroke-width="1.9" stroke-linecap="round"/><polygon points="14.7,12.2 10.1,18.3 7.1,13.1" fill="var(--moment)"/></svg>
         </button>
       </div>
 
@@ -1291,7 +1291,7 @@
       let cam = { scale: 1.0, panX: 0.0, panY: 0.0 };
       let panDrag = null;
       let justPanned = false;
-      let distDrag = null; // { x0, x1 } para arraste de carga distribuída na malha
+      let distDrag = null; // { x0, x1, mode: "dragging" | "picking_end" } para carga distribuída na malha
 
       let state = {
         comprimento: 10.0,
@@ -1673,9 +1673,87 @@
         }
       }
 
+      function drawDistLoadShape(geom, xa, xb, qa, qb, qRefMax, strokeColor, fillColor, markerId, parent, dashed) {
+        const x1 = xToPx(xa, geom);
+        const x2 = xToPx(xb, geom);
+        if (Math.abs(x2 - x1) < 1) return { x1, x2, y1: geom.beamY, y2: geom.beamY };
+
+        const denom = Math.max(1e-6, qRefMax);
+        const maxH = 56;
+        const y1 = geom.beamY - (qa / denom) * maxH;
+        const y2 = geom.beamY - (qb / denom) * maxH;
+
+        const polyAttrs = {
+          points: `${x1},${geom.beamY} ${x1},${y1} ${x2},${y2} ${x2},${geom.beamY}`,
+          fill: fillColor,
+          stroke: strokeColor,
+          "stroke-width": 1.5,
+        };
+        if (dashed) polyAttrs["stroke-dasharray"] = "4 3";
+        svgEl("polygon", polyAttrs, parent);
+
+        const arrows = Math.max(3, Math.min(16, Math.round(Math.abs(x2 - x1) / 36)));
+        for (let a = 0; a <= arrows; a++) {
+          const t = a / arrows;
+          const ax = x1 + (x2 - x1) * t;
+          const qt = qa + (qb - qa) * t;
+          const ht = (Math.abs(qt) / denom) * maxH;
+          if (ht < 6) continue;
+          const yStart = qt > 0 ? geom.beamY - ht : geom.beamY + ht;
+          const yEnd = qt > 0 ? geom.beamY - 4 : geom.beamY + 4;
+          svgEl("line", {
+            x1: ax, y1: yStart, x2: ax, y2: yEnd,
+            stroke: strokeColor, "stroke-width": 1.3,
+            "marker-end": `url(#${markerId})`,
+          }, parent);
+        }
+
+        return { x1, x2, y1, y2 };
+      }
+
+      function drawMomentArc(cx, cy, r, ccw, color, parent, dashed) {
+        const cos60 = 0.5;
+        const sin60 = 0.8660254;
+        const xStart = cx + cos60 * r;
+        const yStart = ccw ? cy - sin60 * r : cy + sin60 * r;
+        const xEnd = cx + cos60 * r;
+        const yEnd = ccw ? cy + sin60 * r : cy - sin60 * r;
+        const sweepFlag = ccw ? 0 : 1;
+
+        svgEl("circle", { cx: cx, cy: cy, r: 2.6, fill: color }, parent);
+
+        const pathAttrs = {
+          d: `M ${xStart.toFixed(2)} ${yStart.toFixed(2)} A ${r} ${r} 0 1 ${sweepFlag} ${xEnd.toFixed(2)} ${yEnd.toFixed(2)}`,
+          fill: "none",
+          stroke: color,
+          "stroke-width": 2.2,
+          "stroke-linecap": "round",
+        };
+        if (dashed) pathAttrs["stroke-dasharray"] = "3 2";
+        svgEl("path", pathAttrs, parent);
+
+        const tx = sin60;
+        const ty = ccw ? -cos60 : cos60;
+        const nx = -ty;
+        const ny = tx;
+        const tipX = xEnd + tx * 3.0;
+        const tipY = yEnd + ty * 3.0;
+        const baseX = xEnd - tx * 4.5;
+        const baseY = yEnd - ty * 4.5;
+        const halfW = 3.6;
+
+        svgEl("polygon", {
+          points: `${tipX.toFixed(2)},${tipY.toFixed(2)} ${(baseX + nx * halfW).toFixed(2)},${(baseY + ny * halfW).toFixed(2)} ${(baseX - nx * halfW).toFixed(2)},${(baseY - ny * halfW).toFixed(2)}`,
+          fill: color,
+        }, parent);
+      }
+
       function drawGhostPreview(geom, guideX) {
         const tool = draggedTool || activeTool;
-        if (!tool || tool === "pan") return;
+        const modalDistOpen = Boolean(
+          modalCtx && modalCtx.kind === "distribuida" && elModal.classList.contains("open")
+        );
+        if (!modalDistOpen && (!tool || tool === "pan")) return;
 
         const cAccent = cssVar("--accent");
         const cLoad = cssVar("--load");
@@ -1686,21 +1764,51 @@
         const cSupStroke = cssVar("--support-stroke");
         const cHingeFill = cssVar("--hinge-fill");
         const cHingeStroke = cssVar("--hinge-stroke");
-        const cBeam = cssVar("--beam");
 
-        // Se estiver arrastando um trecho de carga distribuída na malha
+        if (modalDistOpen) {
+          const distVals = lerValoresModalDistribuida();
+          if (distVals && distVals.xb > distVals.xa) {
+            let qRef = Math.max(1e-6, Math.abs(distVals.qa), Math.abs(distVals.qb));
+            state.cargas_distribuidas.forEach((cd) => {
+              qRef = Math.max(qRef, Math.abs(cd.q_inicio), Math.abs(cd.q_fim));
+            });
+            const gPreview = svgEl("g", { opacity: "0.78", "pointer-events": "none" }, elSvg);
+            drawDistLoadShape(
+              geom, distVals.xa, distVals.xb, distVals.qa, distVals.qb,
+              qRef, cLoad, cLoadSoft, "arr-load", gPreview, true
+            );
+          }
+          elSnapBadge.style.display = "none";
+          return;
+        }
+
+        // Preview ao vivo durante arraste ou seleção de 2 pontos da carga distribuída
         if (tool === "distribuida" && distDrag) {
           const xa = Math.min(distDrag.x0, distDrag.x1);
           const xb = Math.max(distDrag.x0, distDrag.x1);
-          const px1 = xToPx(xa, geom);
-          const px2 = xToPx(xb, geom);
-          svgEl("rect", {
-            x: px1, y: geom.beamY - 34,
-            width: Math.max(4, px2 - px1), height: 34,
-            fill: cLoadSoft, stroke: cLoad,
-            "stroke-width": 1.6, "stroke-dasharray": "4 3",
+          const gx0 = xToPx(distDrag.x0, geom);
+          const gx1 = xToPx(distDrag.x1, geom);
+
+          svgEl("line", {
+            x1: gx0, y1: 22, x2: gx0, y2: geom.h,
+            stroke: cLoad, "stroke-width": 1.1, "stroke-dasharray": "4 3",
           }, elSvg);
-          elSnapBadge.textContent = `[${xa.toFixed(2)} → ${xb.toFixed(2)} m]`;
+          svgEl("circle", {
+            cx: gx0, cy: geom.beamY, r: 4.5,
+            fill: cLoad, stroke: cHingeFill, "stroke-width": 1.4,
+          }, elSvg);
+
+          if (xb - xa > 0.05) {
+            svgEl("line", {
+              x1: gx1, y1: 22, x2: gx1, y2: geom.h,
+              stroke: cLoad, "stroke-width": 1.1, "stroke-dasharray": "4 3",
+            }, elSvg);
+            const gPreview = svgEl("g", { opacity: "0.72", "pointer-events": "none" }, elSvg);
+            drawDistLoadShape(geom, xa, xb, 10.0, 10.0, 12.0, cLoad, cLoadSoft, "arr-load", gPreview, true);
+            elSnapBadge.textContent = `[${xa.toFixed(2)} → ${xb.toFixed(2)} m]`;
+          } else {
+            elSnapBadge.textContent = `Início: ${distDrag.x0.toFixed(2)} m (mova e clique no fim)`;
+          }
           elSnapBadge.style.display = "block";
           return;
         }
@@ -1716,7 +1824,7 @@
           stroke: cAccent, "stroke-width": 1.2, "stroke-dasharray": "4 3",
         }, elSvg);
 
-        const gGhost = svgEl("g", { opacity: "0.62", "pointer-events": "none" }, elSvg);
+        const gGhost = svgEl("g", { opacity: "0.68", "pointer-events": "none" }, elSvg);
         const by = geom.beamY + 3;
 
         if (tool === "1_genero") {
@@ -1746,19 +1854,14 @@
             stroke: cPoint, "stroke-width": 2.4, "marker-end": "url(#arr-point)",
           }, gGhost);
         } else if (tool === "momento") {
-          svgEl("circle", { cx: gx, cy: geom.beamY, r: 9, fill: "none", stroke: cMoment, "stroke-width": 2, "stroke-dasharray": "3 2" }, gGhost);
+          drawMomentArc(gx, geom.beamY, 13, true, cMoment, gGhost, true);
         } else if (tool === "distribuida") {
-          const step = parseFloat(elInpSnap.value) || 0.5;
-          const xEnd = Math.min(state.comprimento, guideX + Math.max(2.0, step * 2));
-          const px2 = xToPx(xEnd, geom);
-          svgEl("rect", {
-            x: gx, y: geom.beamY - 30,
-            width: Math.max(8, px2 - gx), height: 30,
-            fill: cLoadSoft, stroke: cLoad, "stroke-width": 1.4, "stroke-dasharray": "4 3",
-          }, gGhost);
+          svgEl("circle", { cx: gx, cy: geom.beamY, r: 4.5, fill: cLoad, stroke: cHingeFill, "stroke-width": 1.4 }, gGhost);
         }
 
-        elSnapBadge.textContent = `x = ${guideX.toFixed(2)} m`;
+        elSnapBadge.textContent = tool === "distribuida"
+          ? `Início x₀ = ${guideX.toFixed(2)} m`
+          : `x = ${guideX.toFixed(2)} m`;
         elSnapBadge.style.display = "block";
       }
 
@@ -1829,10 +1932,11 @@
         const loadOpacity = viewMode === "modelo" ? "1" : "0.28";
         const gLoads = svgEl("g", { opacity: loadOpacity }, elSvg);
 
-        let qMax = 1;
+        let qMax = 0;
         state.cargas_distribuidas.forEach((cd) => {
           qMax = Math.max(qMax, Math.abs(cd.q_inicio), Math.abs(cd.q_fim));
         });
+        if (qMax < 1e-6) qMax = 1;
         let pMax = 1;
         state.cargas_pontuais.forEach((cp) => {
           pMax = Math.max(pMax, Math.abs(cp.valor));
@@ -1840,37 +1944,15 @@
 
         state.cargas_distribuidas.forEach((cd, idx) => {
           const g = svgEl("g", { class: "svg-item", "data-kind": "distribuida", "data-index": idx }, gLoads);
-          const x1 = xToPx(cd.x_inicio, geom);
-          const x2 = xToPx(cd.x_fim, geom);
-          const h1 = 18 + 44 * (Math.abs(cd.q_inicio) / qMax);
-          const h2 = 18 + 44 * (Math.abs(cd.q_fim) / qMax);
-          const y1 = cd.q_inicio >= 0 ? geom.beamY - h1 : geom.beamY + h1;
-          const y2 = cd.q_fim >= 0 ? geom.beamY - h2 : geom.beamY + h2;
-
-          svgEl("polygon", {
-            points: `${x1},${geom.beamY} ${x1},${y1} ${x2},${y2} ${x2},${geom.beamY}`,
-            fill: cLoadSoft, stroke: cLoad, "stroke-width": 1.5,
-          }, g);
-
-          const arrows = Math.max(3, Math.min(16, Math.round((x2 - x1) / 36)));
-          for (let a = 0; a <= arrows; a++) {
-            const t = a / arrows;
-            const ax = x1 + (x2 - x1) * t;
-            const qt = cd.q_inicio + (cd.q_fim - cd.q_inicio) * t;
-            if (Math.abs(qt) < 1e-6) continue;
-            const ht = 18 + 44 * (Math.abs(qt) / qMax);
-            const yStart = qt > 0 ? geom.beamY - ht : geom.beamY + ht;
-            const yEnd = qt > 0 ? geom.beamY - 5 : geom.beamY + 5;
-            svgEl("line", {
-              x1: ax, y1: yStart, x2: ax, y2: yEnd,
-              stroke: cLoad, "stroke-width": 1.3,
-              "marker-end": "url(#arr-load)",
-            }, g);
-          }
+          const coords = drawDistLoadShape(
+            geom, cd.x_inicio, cd.x_fim, cd.q_inicio, cd.q_fim,
+            qMax, cLoad, cLoadSoft, "arr-load", g, false
+          );
 
           if (viewMode === "modelo") {
+            const topY = Math.min(geom.beamY - 12, coords.y1, coords.y2) - 6;
             const lbl = svgEl("text", {
-              x: (x1 + x2) / 2, y: Math.min(y1, y2) - 6,
+              x: (coords.x1 + coords.x2) / 2, y: topY,
               "text-anchor": "middle", fill: cLoad,
               "font-family": fontMono, "font-size": "10.5", "font-weight": "600",
             }, g);
@@ -1914,17 +1996,14 @@
         state.momentos_concentrados.forEach((mc, idx) => {
           const g = svgEl("g", { class: "svg-item", "data-kind": "momento", "data-index": idx }, gLoads);
           const px = xToPx(mc.posicao, geom);
-          svgEl("circle", {
-            cx: px, cy: geom.beamY, r: 9,
-            fill: "none", stroke: cMoment, "stroke-width": 2,
-          }, g);
+          drawMomentArc(px, geom.beamY, 13, mc.valor >= 0, cMoment, g, false);
           if (viewMode === "modelo") {
             const lbl = svgEl("text", {
-              x: px, y: geom.beamY - 16,
+              x: px, y: geom.beamY - 21,
               "text-anchor": "middle", fill: cMoment,
               "font-family": fontMono, "font-size": "10.5", "font-weight": "600",
             }, g);
-            lbl.textContent = `${mc.valor >= 0 ? "↺" : "↻"} M=${mc.valor.toFixed(1)} kN·m`;
+            lbl.textContent = `M=${mc.valor.toFixed(1)} kN·m`;
           }
         });
 
@@ -2323,6 +2402,67 @@
         return wrap;
       }
 
+      function detectarPerfilDistribuida(qa, qb) {
+        if (Math.abs(qa - qb) <= 1e-6) return "uniforme";
+        if (Math.abs(qa) <= 1e-6 && Math.abs(qb) > 1e-6) return "tri_cresc";
+        if (Math.abs(qb) <= 1e-6 && Math.abs(qa) > 1e-6) return "tri_decr";
+        return "trapezoidal";
+      }
+
+      function lerValoresModalDistribuida() {
+        const elPerfil = document.getElementById("m-perfil");
+        const elXa = document.getElementById("m-xa");
+        const elXb = document.getElementById("m-xb");
+        if (!elPerfil || !elXa || !elXb) return null;
+
+        const xa = parseFloat(elXa.value);
+        const xb = parseFloat(elXb.value);
+        const perfil = elPerfil.value;
+        let qa = NaN;
+        let qb = NaN;
+
+        if (perfil === "uniforme") {
+          const q = parseFloat((document.getElementById("m-q") || {}).value);
+          qa = q;
+          qb = q;
+        } else if (perfil === "tri_cresc") {
+          const q = parseFloat((document.getElementById("m-q") || {}).value);
+          qa = 0.0;
+          qb = q;
+        } else if (perfil === "tri_decr") {
+          const q = parseFloat((document.getElementById("m-q") || {}).value);
+          qa = q;
+          qb = 0.0;
+        } else {
+          qa = parseFloat((document.getElementById("m-qa") || {}).value);
+          qb = parseFloat((document.getElementById("m-qb") || {}).value);
+        }
+
+        if (isNaN(xa) || isNaN(xb) || isNaN(qa) || isNaN(qb)) return null;
+        return { perfil, xa, xb, qa, qb };
+      }
+
+      function renderDistProfileFields(container, perfil, qaVal, qbVal) {
+        container.innerHTML = "";
+        if (perfil === "uniforme") {
+          const qDef = Math.abs(qaVal) > 1e-6 ? qaVal : (Math.abs(qbVal) > 1e-6 ? qbVal : 10.0);
+          container.appendChild(makeModalField("m-q", "Intensidade q (kN/m)", "number", qDef, { step: "1", full: true }));
+        } else if (perfil === "tri_cresc") {
+          const qDef = Math.abs(qbVal) > 1e-6 ? qbVal : (Math.abs(qaVal) > 1e-6 ? qaVal : 10.0);
+          container.appendChild(makeModalField("m-q", "Valor final q (kN/m)", "number", qDef, { step: "1", full: true }));
+        } else if (perfil === "tri_decr") {
+          const qDef = Math.abs(qaVal) > 1e-6 ? qaVal : (Math.abs(qbVal) > 1e-6 ? qbVal : 10.0);
+          container.appendChild(makeModalField("m-q", "Valor inicial q (kN/m)", "number", qDef, { step: "1", full: true }));
+        } else {
+          container.appendChild(makeModalField("m-qa", "q_início (kN/m)", "number", qaVal, { step: "1" }));
+          container.appendChild(makeModalField("m-qb", "q_fim (kN/m)", "number", qbVal, { step: "1" }));
+        }
+
+        container.querySelectorAll("input").forEach((inp) => {
+          inp.addEventListener("input", () => renderSvg(null));
+        });
+      }
+
       function openModal(ctx) {
         modalCtx = ctx;
         elModalBody.innerHTML = "";
@@ -2383,11 +2523,48 @@
             const defStart = defEnd <= ctx.x ? Math.max(0, ctx.x - 2.0) : ctx.x;
             cd = { x_inicio: defStart, x_fim: defEnd, q_inicio: 10.0, q_fim: 10.0 };
           }
+
+          const perfilInicial = detectarPerfilDistribuida(cd.q_inicio, cd.q_fim);
+          elModalBody.appendChild(makeModalField("m-perfil", "Perfil do carregamento", "select", perfilInicial, {
+            full: true,
+            options: [
+              { value: "uniforme", label: "Uniforme (constante)" },
+              { value: "tri_cresc", label: "Triangular Crescente (0 → q)" },
+              { value: "tri_decr", label: "Triangular Decrescente (q → 0)" },
+              { value: "trapezoidal", label: "Trapezoidal (q_início → q_fim)" },
+            ],
+          }));
           elModalBody.appendChild(makeModalField("m-xa", "Início a (m)", "number", cd.x_inicio, { min: 0, max: state.comprimento, step: "0.25" }));
           elModalBody.appendChild(makeModalField("m-xb", "Fim b (m)", "number", cd.x_fim, { min: 0, max: state.comprimento, step: "0.25" }));
-          elModalBody.appendChild(makeModalField("m-qa", "q_início (kN/m)", "number", cd.q_inicio, { step: "1" }));
-          elModalBody.appendChild(makeModalField("m-qb", "q_fim (kN/m)", "number", cd.q_fim, { step: "1" }));
-          focusId = "m-qa";
+
+          const dynWrap = document.createElement("div");
+          dynWrap.id = "dist-dynamic-fields";
+          dynWrap.style.display = "contents";
+          elModalBody.appendChild(dynWrap);
+
+          renderDistProfileFields(dynWrap, perfilInicial, cd.q_inicio, cd.q_fim);
+
+          const selPerfil = document.getElementById("m-perfil");
+          const inpXa = document.getElementById("m-xa");
+          const inpXb = document.getElementById("m-xb");
+          inpXa.addEventListener("input", () => renderSvg(null));
+          inpXb.addEventListener("input", () => renderSvg(null));
+          selPerfil.addEventListener("change", () => {
+            const prevQ = parseFloat((document.getElementById("m-q") || {}).value);
+            const prevQa = parseFloat((document.getElementById("m-qa") || {}).value);
+            const prevQb = parseFloat((document.getElementById("m-qb") || {}).value);
+            const qaSeed = !isNaN(prevQa) ? prevQa : (!isNaN(prevQ) ? prevQ : 10.0);
+            const qbSeed = !isNaN(prevQb) ? prevQb : (!isNaN(prevQ) ? prevQ : 10.0);
+            renderDistProfileFields(dynWrap, selPerfil.value, qaSeed, qbSeed);
+            const firstInp = dynWrap.querySelector("input");
+            if (firstInp) {
+              firstInp.focus();
+              if (firstInp.select) firstInp.select();
+            }
+            renderSvg(null);
+          });
+
+          focusId = perfilInicial === "trapezoidal" ? "m-qa" : "m-q";
         }
 
         const errEl = document.createElement("div");
@@ -2396,6 +2573,7 @@
         elModalBody.appendChild(errEl);
 
         elModal.classList.add("open");
+        renderSvg(null);
         const targetEl = document.getElementById(focusId) || elModalBody.querySelector("input, select");
         if (targetEl) {
           targetEl.focus();
@@ -2462,18 +2640,15 @@
           if (idx !== null) state.momentos_concentrados[idx] = item;
           else state.momentos_concentrados.push(item);
         } else if (kind === "distribuida") {
-          const xa = parseFloat(document.getElementById("m-xa").value);
-          const xb = parseFloat(document.getElementById("m-xb").value);
-          const qa = parseFloat(document.getElementById("m-qa").value);
-          const qb = parseFloat(document.getElementById("m-qb").value);
-          if (isNaN(xa) || isNaN(xb) || isNaN(qa) || isNaN(qb) || xa < 0 || xb > state.comprimento || xb <= xa) {
-            return showModalError("Trecho inválido: 0 ≤ a < b ≤ L.");
+          const vals = lerValoresModalDistribuida();
+          if (!vals || vals.xa < 0 || vals.xb > state.comprimento || vals.xb <= vals.xa) {
+            return showModalError("Trecho ou intensidade inválida: verifique 0 ≤ a < b ≤ L.");
           }
           const item = {
-            x_inicio: Math.round(xa * 10000) / 10000,
-            x_fim: Math.round(xb * 10000) / 10000,
-            q_inicio: qa,
-            q_fim: qb,
+            x_inicio: Math.round(vals.xa * 10000) / 10000,
+            x_fim: Math.round(vals.xb * 10000) / 10000,
+            q_inicio: vals.qa,
+            q_fim: vals.qb,
           };
           if (idx !== null) state.cargas_distribuidas[idx] = item;
           else state.cargas_distribuidas.push(item);
@@ -2566,6 +2741,12 @@
         draggedTool = null;
         if (!tool || tool === "pan") return;
         const xs = clientXToSnappedX(e.clientX);
+        if (tool === "distribuida") {
+          setTool("distribuida");
+          distDrag = { x0: xs, x1: xs, mode: "picking_end" };
+          renderSvg(xs);
+          return;
+        }
         renderSvg(null);
         openModal({ kind: tool, index: null, x: xs });
       });
@@ -2581,7 +2762,7 @@
 
       // Pan (botão direito, botão do meio ou ferramenta Pan) e arraste de carga distribuída
       elStage.addEventListener("mousedown", (e) => {
-        if (e.target && e.target.closest && e.target.closest(".cam-controls")) return;
+        if (e.target && e.target.closest && e.target.closest(".cam-controls, .mini-hud, .diagram-legend")) return;
 
         const isPanTrigger = e.button === 1 || e.button === 2 || (e.button === 0 && activeTool === "pan");
         if (isPanTrigger) {
@@ -2597,8 +2778,21 @@
 
         if (e.button === 0 && activeTool === "distribuida") {
           const xs = clientXToSnappedX(e.clientX);
-          distDrag = { x0: xs, x1: xs };
-          renderSvg(xs);
+          if (!distDrag) {
+            distDrag = { x0: xs, x1: xs, mode: "dragging" };
+            renderSvg(xs);
+          } else if (distDrag.mode === "picking_end") {
+            const xa = Math.min(distDrag.x0, xs);
+            const xb = Math.max(distDrag.x0, xs);
+            if (xb - xa > 0.05) {
+              distDrag = null;
+              renderSvg(null);
+              openModal({ kind: "distribuida", index: null, x: xa, x_fim: xb });
+            } else {
+              distDrag.x1 = xs;
+              renderSvg(xs);
+            }
+          }
         }
       });
 
@@ -2632,14 +2826,16 @@
           return;
         }
 
-        if (distDrag) {
+        if (distDrag && distDrag.mode === "dragging") {
           const xa = Math.min(distDrag.x0, distDrag.x1);
           const xb = Math.max(distDrag.x0, distDrag.x1);
-          distDrag = null;
-          if (xb - xa >= 1e-4) {
+          if (xb - xa > 0.05) {
+            distDrag = null;
+            renderSvg(null);
             openModal({ kind: "distribuida", index: null, x: xa, x_fim: xb });
           } else {
-            openModal({ kind: "distribuida", index: null, x: xa });
+            distDrag.mode = "picking_end";
+            renderSvg(distDrag.x1);
           }
         }
       });
@@ -2693,27 +2889,99 @@
       });
       document.getElementById("cam-reset").addEventListener("click", resetCamera);
 
-      elInpL.addEventListener("change", () => {
+      function applyLengthChange() {
         const v = parseFloat(elInpL.value);
         if (isNaN(v) || v < 1) {
           elInpL.value = String(state.comprimento);
           return;
         }
-        state.comprimento = Math.min(100, v);
-        state.apoios = state.apoios.filter((a) => a.posicao <= state.comprimento + 1e-6);
-        state.rotulas = state.rotulas.filter((r) => r > 0 && r < state.comprimento);
-        state.cargas_pontuais = state.cargas_pontuais.filter((p) => p.posicao <= state.comprimento + 1e-6);
-        state.momentos_concentrados = state.momentos_concentrados.filter((m) => m.posicao <= state.comprimento + 1e-6);
+
+        const prevL = state.comprimento;
+        const newL = Math.round(Math.min(100, v) * 10000) / 10000;
+        elInpL.value = String(newL);
+        if (Math.abs(newL - prevL) <= 1e-9) return;
+
+        state.comprimento = newL;
+
+        // 1) Apoios: preservar/reposicionar o apoio da extremidade anterior ou além do novo L
+        const apoioPeso = { "3_genero": 3, "2_genero": 2, "1_genero": 1 };
+        const apoiosAjustados = state.apoios.map((a) => {
+          let pos = a.posicao;
+          if (Math.abs(pos - prevL) <= 1e-6 || pos > newL) pos = newL;
+          return { posicao: Math.max(0, Math.round(pos * 10000) / 10000), tipo: a.tipo };
+        }).sort((a, b) => a.posicao - b.posicao);
+
+        const apoiosUnicos = [];
+        apoiosAjustados.forEach((a) => {
+          if (apoiosUnicos.length > 0 && Math.abs(a.posicao - apoiosUnicos[apoiosUnicos.length - 1].posicao) <= 1e-6) {
+            const ult = apoiosUnicos[apoiosUnicos.length - 1];
+            if ((apoioPeso[a.tipo] || 0) > (apoioPeso[ult.tipo] || 0)) {
+              ult.tipo = a.tipo;
+            }
+          } else {
+            apoiosUnicos.push(a);
+          }
+        });
+        state.apoios = apoiosUnicos;
+
+        // 2) Forças pontuais e momentos: atualizar para newL se estavam na ponta anterior ou além de newL
+        state.cargas_pontuais = state.cargas_pontuais.map((p) => {
+          let pos = p.posicao;
+          if (Math.abs(pos - prevL) <= 1e-6 || pos > newL) pos = newL;
+          return { posicao: Math.max(0, Math.round(pos * 10000) / 10000), valor: p.valor };
+        });
+
+        state.momentos_concentrados = state.momentos_concentrados.map((m) => {
+          let pos = m.posicao;
+          if (Math.abs(pos - prevL) <= 1e-6 || pos > newL) pos = newL;
+          return { posicao: Math.max(0, Math.round(pos * 10000) / 10000), valor: m.valor };
+        });
+
+        // 3) Rótulas: ajustar para dentro da barra e remover apenas se coincidir com extremidade ou engaste
+        const rotulasAjustadas = state.rotulas.map((r) => {
+          if (r >= newL - 1e-6) return Math.max(0.1, Math.round((newL - 0.5) * 10000) / 10000);
+          return Math.round(r * 10000) / 10000;
+        }).sort((a, b) => a - b);
+
+        const rotulasUnicas = [];
+        rotulasAjustadas.forEach((r) => {
+          if (r <= 1e-6 || r >= newL - 1e-6) return;
+          const emEngaste = state.apoios.some((a) => a.tipo === "3_genero" && Math.abs(a.posicao - r) <= 1e-6);
+          if (emEngaste) return;
+          if (rotulasUnicas.length === 0 || Math.abs(r - rotulasUnicas[rotulasUnicas.length - 1]) > 1e-6) {
+            rotulasUnicas.push(r);
+          }
+        });
+        state.rotulas = rotulasUnicas;
+
+        // 4) Cargas distribuídas: esticar/encolher x_fim para newL garantindo x_inicio < x_fim
         state.cargas_distribuidas = state.cargas_distribuidas
-          .map((d) => ({
-            x_inicio: d.x_inicio,
-            x_fim: Math.min(d.x_fim, state.comprimento),
-            q_inicio: d.q_inicio,
-            q_fim: d.q_fim,
-          }))
+          .map((d) => {
+            let xi = d.x_inicio;
+            let xf = d.x_fim;
+            if (Math.abs(xf - prevL) <= 1e-6 || xf > newL) xf = newL;
+            xf = Math.max(0, Math.round(xf * 10000) / 10000);
+            if (xi >= xf - 1e-6) xi = Math.max(0, Math.round((xf - 0.5) * 10000) / 10000);
+            return {
+              x_inicio: Math.max(0, Math.round(xi * 10000) / 10000),
+              x_fim: xf,
+              q_inicio: d.q_inicio,
+              q_fim: d.q_fim,
+            };
+          })
           .filter((d) => d.x_fim > d.x_inicio + 1e-6);
+
         resetCamera();
         emitState();
+      }
+
+      elInpL.addEventListener("change", applyLengthChange);
+      elInpL.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyLengthChange();
+          elInpL.blur();
+        }
       });
 
       elInpEI.addEventListener("change", () => {
